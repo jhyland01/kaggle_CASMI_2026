@@ -1,0 +1,17 @@
+{
+  "description": "v4 scaling comparison at a realistic budget (75 min each, dropout 0, lr ~1e-3), then the winner for 210 min",
+  "runs": [
+    {"name": "s10_384x6", "minutes": 75,
+     "hp": {"d_model": 384, "n_layers": 6, "n_heads": 6, "ff_mult": 4.0, "mlp": "gelu", "pos": "learned", "dropout": 0.0,
+            "lr": 0.001, "weight_decay": 0.01, "batch_size": 512, "warmup_steps": 500}},
+    {"name": "s25_512x8", "minutes": 75,
+     "hp": {"d_model": 512, "n_layers": 8, "n_heads": 8, "ff_mult": 4.0, "mlp": "swiglu", "pos": "rope", "dropout": 0.0,
+            "lr": 0.001, "weight_decay": 0.1, "batch_size": 512, "warmup_steps": 500}},
+    {"name": "s50_640x10", "minutes": 75,
+     "hp": {"d_model": 640, "n_layers": 10, "n_heads": 10, "ff_mult": 4.0, "mlp": "swiglu", "pos": "rope", "dropout": 0.0,
+            "lr": 0.0007, "weight_decay": 0.1, "batch_size": 512, "warmup_steps": 1000}},
+    {"name": "final", "minutes": 210, "best_of": ["s10_384x6", "s25_512x8", "s50_640x10"], "gen_n": 5000,
+     "report_every_min": 10}
+  ]
+}
+

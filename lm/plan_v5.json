@@ -1,0 +1,14 @@
+{
+  "description": "v5: fight canonical-SMILES memorisation - 32 precomputed random SMILES/molecule, 80% randomised targets, best-checkpoint saving; 50M model with dropout 0 vs 0.1, 150 min each",
+  "data_version": "lm_v2_32var",
+  "n_variants": 32,
+  "runs": [
+    {"name": "s50_aug80_do0", "minutes": 150, "report_every_min": 10, "gen_n": 5000,
+     "hp": {"d_model": 640, "n_layers": 10, "n_heads": 10, "ff_mult": 4.0, "mlp": "swiglu", "pos": "rope", "dropout": 0.0,
+            "lr": 0.0007, "weight_decay": 0.1, "batch_size": 512, "warmup_steps": 1000, "augment_p": 0.8}},
+    {"name": "s50_aug80_do10", "minutes": 150, "report_every_min": 10, "gen_n": 5000,
+     "hp": {"d_model": 640, "n_layers": 10, "n_heads": 10, "ff_mult": 4.0, "mlp": "swiglu", "pos": "rope", "dropout": 0.1,
+            "lr": 0.0007, "weight_decay": 0.1, "batch_size": 512, "warmup_steps": 1000, "augment_p": 0.8}}
+  ]
+}
+
