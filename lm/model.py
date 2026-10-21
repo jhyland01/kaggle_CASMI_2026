@@ -45,9 +45,9 @@ def _rope_cache(T, hd, device, base=10000.0):
 
 
 def _apply_rope(x, cos, sin):
-    x1, x2 = x[..., 0::2].float(), x[..., 1::2].float()
-    out = torch.stack((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1).flatten(-2)
-    return out.type_as(x)
+    cos, sin = cos.to(x.dtype), sin.to(x.dtype)
+    x1, x2 = x[..., 0::2], x[..., 1::2]
+    return torch.stack((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1).flatten(-2)
 
 
 class SelfAttention(nn.Module):
@@ -58,12 +58,19 @@ class SelfAttention(nn.Module):
         self.proj = nn.Linear(c.d_model, c.d_model, bias=False)
         self.proj._residual = True
 
-    def forward(self, x, rope=None):
+    def forward(self, x, rope=None, kv_cache=None):
         B, T, D = x.shape
         q, k, v = self.qkv(x).view(B, T, 3, self.h, D // self.h).permute(2, 0, 3, 1, 4)
         if rope is not None:
             q, k = _apply_rope(q, *rope), _apply_rope(k, *rope)
-        y = F.scaled_dot_product_attention(q, k, v, is_causal=True, dropout_p=self.drop if self.training else 0.0)
+        if kv_cache is not None:
+            if kv_cache[0] is not None:
+                k = torch.cat([kv_cache[0], k], dim=2)
+                v = torch.cat([kv_cache[1], v], dim=2)
+            kv_cache[0], kv_cache[1] = k, v
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=(T > 1), dropout_p=0.0)
+        else:
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=True, dropout_p=self.drop if self.training else 0.0)
         return self.proj(y.transpose(1, 2).reshape(B, T, D))
 
 
@@ -74,13 +81,24 @@ class CrossAttention(nn.Module):
         self.q = nn.Linear(c.d_model, c.d_model, bias=False)
         self.kv = nn.Linear(c.d_model, 2 * c.d_model, bias=False)
         self.proj = nn.Linear(c.d_model, c.d_model, bias=False)
+        self.proj._residual = True
 
-    def forward(self, x, mem, mem_pad=None):
+    def proj_kv(self, mem):
+        B, S, D = mem.shape
+        kv = self.kv(mem).view(B, S, 2, self.h, D // self.h).permute(2, 0, 3, 1, 4)
+        k, v = kv[0], kv[1]
+        k = F.layer_norm(k.float(), (k.shape[-1],)).to(v.dtype)
+        return torch.stack([k, v], dim=0)
+
+    def forward(self, x, mem, mem_pad=None, mem_kv=None):
         B, T, D = x.shape
-        S = mem.shape[1]
         q = self.q(x).view(B, T, self.h, D // self.h).transpose(1, 2)
-        k, v = self.kv(mem).view(B, S, 2, self.h, D // self.h).permute(2, 0, 3, 1, 4)
-        mask = None if mem_pad is None else (~mem_pad)[:, None, None, :]  # True = attend
+        k, v = mem_kv if mem_kv is not None else self.proj_kv(mem)
+        q = F.layer_norm(q.float(), (q.shape[-1],)).to(k.dtype)
+        if mem_pad is not None:
+            mask = torch.zeros((B, 1, 1, mem_pad.shape[1]), dtype=q.dtype, device=q.device).masked_fill(mem_pad[:, None, None, :], -1e4)
+        else:
+            mask = None
         y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, dropout_p=self.drop if self.training else 0.0)
         return self.proj(y.transpose(1, 2).reshape(B, T, D))
 
@@ -103,7 +121,10 @@ class MLP(nn.Module):
         h = self.fc(x)
         if self.kind == "swiglu":
             a, b = h.chunk(2, dim=-1)
-            h = F.silu(a) * b
+            if h.dtype == torch.float16:
+                h = (F.silu(a.float()) * b.float()).clamp(-3e4, 3e4).to(h.dtype)
+            else:
+                h = F.silu(a) * b
         else:
             h = F.gelu(h)
         return self.drop(self.out(h))
@@ -117,12 +138,12 @@ class Block(nn.Module):
         self.drop = nn.Dropout(c.dropout)
         if c.cross_attention:
             self.ln_x, self.xattn = nn.LayerNorm(c.d_model), CrossAttention(c)
-            self.x_gate = nn.Parameter(torch.zeros(1))
+            self.x_gate = nn.Parameter(torch.full((1,), 0.25))
 
-    def forward(self, x, rope=None, mem=None, mem_pad=None):
-        x = x + self.drop(self.attn(self.ln1(x), rope))
-        if mem is not None and hasattr(self, "xattn"):
-            x = x + torch.tanh(self.x_gate) * self.drop(self.xattn(self.ln_x(x), mem, mem_pad))
+    def forward(self, x, rope=None, mem=None, mem_pad=None, kv_cache=None, mem_kv=None):
+        x = x + self.drop(self.attn(self.ln1(x), rope, kv_cache=kv_cache))
+        if (mem is not None or mem_kv is not None) and hasattr(self, "xattn"):
+            x = x + torch.tanh(self.x_gate) * self.drop(self.xattn(self.ln_x(x), mem, mem_pad, mem_kv=mem_kv))
         return x + self.mlp(self.ln2(x))
 
 
@@ -143,6 +164,11 @@ class SmilesDecoder(nn.Module):
         for m in self.modules():
             if getattr(m, "_residual", False):
                 nn.init.normal_(m.weight, std=0.02 / math.sqrt(2 * c.n_layers))
+        if c.cross_attention:
+            for b in self.blocks:
+                nn.init.normal_(b.xattn.q.weight, std=1.0 / math.sqrt(c.d_model))
+                nn.init.normal_(b.xattn.kv.weight, std=1.0 / math.sqrt(c.d_model))
+                nn.init.normal_(b.xattn.proj.weight, std=0.015)
         self._rope = None
 
     @staticmethod
@@ -172,17 +198,46 @@ class SmilesDecoder(nn.Module):
             x = b(x, rope, mem, mem_pad)
         return self.head(self.ln_f(x))
 
+    def precompute_mem_kv(self, mem, num_samples: int = 1):
+        """Precompute cross-attention (K, V) per layer once per spectrum before expanding across num_samples."""
+        if mem is None or not self.cfg.cross_attention:
+            return None
+        kvs = []
+        for b in self.blocks:
+            k, v = b.xattn.proj_kv(mem)
+            if num_samples > 1:
+                k = k.repeat_interleave(num_samples, dim=0)
+                v = v.repeat_interleave(num_samples, dim=0)
+            kvs.append((k, v))
+        return kvs
+
+    def forward_step(self, tok_1, pos_idx: int, kv_caches, mem=None, mem_pad=None, mem_kvs=None):
+        """Single-token KV-cached decoding step at position `pos_idx`. tok_1: (B, 1)."""
+        x = self.tok_emb(tok_1)
+        rope = None
+        if self.cfg.pos == "learned":
+            x = x + self.pos_emb(torch.full((1, 1), pos_idx, dtype=torch.long, device=tok_1.device))
+        else:
+            cos, sin = self._rope_for(pos_idx + 1, tok_1.device)
+            rope = (cos[:, :, pos_idx:pos_idx + 1], sin[:, :, pos_idx:pos_idx + 1])
+        for i, b in enumerate(self.blocks):
+            mk = mem_kvs[i] if mem_kvs is not None else None
+            x = b(x, rope, mem, mem_pad, kv_cache=kv_caches[i], mem_kv=mk)
+        return self.head(self.ln_f(x))[:, 0, :]
+
     @torch.no_grad()
     def sample(self, n, bos_id, eos_id, temperature=1.0, max_len=None, mem=None, mem_pad=None):
-        """Plain ancestral sampling (no KV cache). Returns list of token-id lists (without BOS/EOS)."""
+        """KV-cached ancestral sampling. Returns list of token-id lists (without BOS/EOS)."""
         was = self.training
         self.eval()
         dev = self.tok_emb.weight.device
         max_len = max_len or self.cfg.max_len - 1
         seq = torch.full((n, 1), bos_id, dtype=torch.long, device=dev)
         done = torch.zeros(n, dtype=torch.bool, device=dev)
-        for _ in range(max_len):
-            logits = self(seq, mem, mem_pad)[:, -1].float() / temperature
+        kv_caches = [[None, None] for _ in range(len(self.blocks))]
+        mem_kvs = self.precompute_mem_kv(mem) if mem is not None else None
+        for step in range(max_len):
+            logits = self.forward_step(seq[:, -1:], step, kv_caches, mem=mem, mem_pad=mem_pad, mem_kvs=mem_kvs).float() / temperature
             nxt = torch.multinomial(torch.softmax(logits, -1), 1).squeeze(1)
             nxt = torch.where(done, torch.full_like(nxt, self.cfg.pad_id), nxt)
             seq = torch.cat([seq, nxt[:, None]], 1)

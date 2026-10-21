@@ -98,8 +98,10 @@ def alive(pidfile, needle):
         return needle in open(f"/proc/{pid}/cmdline").read()
     except Exception:
         return False
+ext_p = "/content/ws/ext/external_v1.parquet"
 st = {"runner_alive": alive(R + "/runner.pid", "runner.py"), "data_ready": os.path.exists("%(data)s/lm_data.npz"),
       "prep_alive": alive("/content/ws/prep.pid", "prep_data.py"),
+      "ext_size": os.path.getsize(ext_p) if os.path.exists(ext_p) else 0,
       "all_done": os.path.exists(R + "/ALL_DONE"), "runs": {}}
 if os.path.isdir(R):
     for n in sorted(os.listdir(R)):
@@ -139,8 +141,11 @@ def setup_session(plan):
     if plan.get("external"):
         lp = HERE.parent / plan["external"]
         rp = f"/content/ws/ext/{lp.name}"
-        ok = upload_file(lp, rp)
-        log(f"uploaded external corpus {lp.name} ({lp.stat().st_size / 1e6:.0f} MB): {'ok' if ok else 'FAILED'}")
+        if lp.exists() and lp.stat().st_size > 0:
+            ok = upload_file(lp, rp)
+            log(f"uploaded cached external corpus {lp.name} ({lp.stat().st_size / 1e6:.0f} MB): {'ok' if ok else 'FAILED'}")
+        else:
+            log(f"external corpus {lp} not cached on Mac yet -> VM will build it via build_external.py")
         args += ["--external", rp, "--n_variants_ext", str(plan.get("n_variants_ext", 8))]
     log(f"launching data prep on VM {args} ...")
     rexec("import subprocess, os\nos.makedirs('/content/ws', exist_ok=True)\n"
@@ -248,6 +253,7 @@ def restore_results(local_root, plan, remote_runs):
 
 
 def start_runner(plan_file):
+    push_code()
     code = (
         "import subprocess, os\n"
         f"os.makedirs({R_RES!r}, exist_ok=True)\n"
@@ -291,7 +297,15 @@ def main():
                 log("status failed; retry next round")
                 time.sleep(60)
                 continue
+            if plan.get("external") and st.get("ext_size", 0) > 0:
+                lp = HERE.parent / plan["external"]
+                if not lp.exists() or lp.stat().st_size == 0:
+                    rp = f"/content/ws/ext/{lp.name}"
+                    log(f"caching built external corpus {lp.name} ({st['ext_size'] / 1e6:.0f} MB) to Mac ...")
+                    if download_large(rp, lp, st["ext_size"]):
+                        log(f"  cached external corpus -> {lp}")
             if not st["data_ready"]:
+                download_small("/content/ws/prep.log", local_root / "prep.log")
                 if not st["prep_alive"]:
                     log("data missing and prep not running -> pushing code and starting prep")
                     setup_session(plan)
@@ -299,6 +313,9 @@ def main():
                     log("waiting for data prep ...")
                 time.sleep(120)
                 continue
+            if not (local_root / "data_meta.json").exists():
+                download_small("/content/ws/prep.log", local_root / "prep.log")
+                download_small(f"{R_DATA}/meta.json", local_root / "data_meta.json")
             if not restored and not st["runner_alive"] and not st["all_done"]:
                 push_code()
                 restore_results(local_root, plan, st["runs"])

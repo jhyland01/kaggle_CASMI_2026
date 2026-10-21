@@ -64,7 +64,8 @@ def _std_filter(smi):
         frags = Chem.GetMolFrags(m, asMols=True)
         if len(frags) > 1:
             m = max(frags, key=lambda f: f.GetNumHeavyAtoms())
-        if any(a.GetSymbol() not in ALLOWED for a in m.GetAtoms()):
+        if any(a.GetSymbol() not in ALLOWED or a.GetIsotope() != 0 or a.GetNumRadicalElectrons() != 0
+               for a in m.GetAtoms()):
             return None
         mass = ExactMolWt(m)
         if not (MASS_LO <= mass <= MASS_HI):
@@ -160,7 +161,9 @@ def main():
     pub["source"] = "pubchem"
 
     ext = pd.concat([chembl, pub], ignore_index=True)
-    ext.to_parquet(a.out, index=False)
+    tmp_out = str(a.out) + ".part"
+    ext.to_parquet(tmp_out, index=False)
+    os.replace(tmp_out, a.out)
     log(f"DONE -> {a.out} | {ext['source'].value_counts().to_dict()} | {os.path.getsize(a.out) / 1e6:.0f} MB | "
         f"total {(time.time() - t00) / 60:.0f} min")
 

@@ -16,6 +16,8 @@ import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -26,9 +28,9 @@ from model import DecoderConfig, SmilesDecoder, count_params  # noqa: E402
 
 DEFAULTS = dict(
     d_model=256, n_layers=4, n_heads=8, ff_mult=2.0, mlp="gelu", pos="learned", dropout=0.1,  # = Kaggle v2 LM
-    lr=5e-4, min_lr_ratio=0.02, weight_decay=0.01, batch_size=512, warmup_steps=500, max_grad_norm=1.0,
-    augment_p=0.5, w_coconut=1.0, w_train_other=1.0, w_train_e180=0.3, w_chembl=1.0, w_pubchem=1.0, subsample=1.0, bucket_k=8,
-    compile=False, seed=0,
+    lr=5e-4, min_lr_ratio=0.02, weight_decay=0.01, batch_size=512, micro_batch=0, warmup_steps=500, max_grad_norm=1.0,
+    augment_p=0.5, w_coconut=1.0, w_train_other=1.0, w_train_e180=0.3, w_chembl=1.0, w_pubchem=1.0,
+    core_cooldown=0.0, subsample=1.0, bucket_k=8, compile=False, seed=0,
 )
 
 
@@ -190,21 +192,33 @@ def train(hp, data, vocab, minutes, report=None, n_reports=8, gen_n=1000, train_
     t_last = time.time()
     model.train()
     done = False
+    mb = hp["micro_batch"] if hp.get("micro_batch", 0) > 0 else (256 if n_params > 60_000_000 else hp["batch_size"])
+    in_cooldown = False
     while not done:
+        if hp.get("core_cooldown", 0.0) > 0 and not in_cooldown and (train_time / budget) >= (1.0 - hp["core_cooldown"]):
+            in_cooldown = True
+            c_share = data.set_weights(hp["w_coconut"], hp["w_train_other"], hp["w_train_e180"], 0.0, 0.0)
+            log(f"[{tag}] core_cooldown triggered at {train_time / 60:.1f} min -> share {c_share}")
         for x, y in data.batches(hp["batch_size"], hp["bucket_k"], hp["augment_p"]):
             for g in opt.param_groups:
                 g["lr"] = lr_at(step, train_time / budget)
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                logits = fwd(x)
-            loss = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]), y.reshape(-1), ignore_index=PAD)
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            B = x.shape[0]
+            step_loss = torch.zeros((), device=dev)
+            for i in range(0, B, mb):
+                xb, yb = x[i:i + mb], y[i:i + mb]
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    logits = fwd(xb)
+                loss = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]), yb.reshape(-1), ignore_index=PAD)
+                w_mb = xb.shape[0] / B
+                (loss * w_mb).backward()
+                step_loss += loss.detach() * w_mb
             torch.nn.utils.clip_grad_norm_(model.parameters(), hp["max_grad_norm"])
             opt.step()
-            run_loss += loss.detach()
+            run_loss += step_loss
             run_n += 1
             step += 1
-            seen += x.shape[0]
+            seen += B
             tokens += x.numel()
             if step % 50 == 0:
                 torch.cuda.synchronize()

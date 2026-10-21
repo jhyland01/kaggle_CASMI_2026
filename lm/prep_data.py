@@ -206,21 +206,33 @@ def main():
 
     arrays = {}
     if a.external:
+        if not Path(a.external).exists():
+            log(f"{a.external} not found -> building external corpus via build_external.py ...")
+            subprocess.run([sys.executable, "-u", str(Path(__file__).resolve().parent / "build_external.py"),
+                            "--train_parquet", str(train_pq), "--out", str(a.external),
+                            "--work", str(work / "ext")], check=True)
         ext = pd.read_parquet(a.external, columns=["smiles", "inchikey14", "source"]).drop_duplicates("inchikey14")
         n_ext0 = len(ext)
         ext = ext[~ext["inchikey14"].isin(EXCLUDED) & ~ext["inchikey14"].isin(set(corpus["inchikey14"]))]
         eh = ext["inchikey14"].map(key_hash)
         ext = ext[~((eh >= LM_VAL_LO) & (eh < LM_VAL_HI))]  # never train on the LM-val band; val stays core-only (= v5)
         ext = ext[ext["smiles"].map(lambda s: len(tokenize(s))) <= MAX_TARGET_TOKENS].copy()
+
+        from collections import Counter
+        core_toks = set(RING_TOKENS[:30])
+        for s in pd.concat([tr["smiles"], va["smiles"], mols["normalized_smiles"]]):
+            core_toks.update(tokenize(s))
+        ext_counts = Counter()
+        for s in ext["smiles"]:
+            ext_counts.update(tokenize(s))
+        allowed_toks = core_toks | {t for t, c in ext_counts.items() if c >= 25}
+        ext = ext[ext["smiles"].map(lambda s: all(t in allowed_toks for t in tokenize(s)))].copy()
         ext["split"] = "train"
         log(f"external {a.external}: {n_ext0:,} -> {len(ext):,} new train molecules {ext['source'].value_counts().to_dict()}")
         tr = pd.concat([tr, ext[["inchikey14", "smiles", "source"]]], ignore_index=True)
         corpus = pd.concat([corpus, ext[["inchikey14", "smiles", "source", "split"]]], ignore_index=True)
 
-        tok_set = set(RING_TOKENS)
-        for s in pd.concat([tr["smiles"], va["smiles"], mols["normalized_smiles"]]):
-            tok_set.update(tokenize(s))
-        vocab = {t: i for i, t in enumerate(SPECIALS + sorted(tok_set - set(SPECIALS)))}
+        vocab = {t: i for i, t in enumerate(SPECIALS + sorted(allowed_toks - set(SPECIALS)))}
         core = {"coconut", "train_other", "train_e180"}
         jobs = [(s, a.n_variants if src in core else a.n_variants_ext) for s, src in zip(tr["smiles"], tr["source"])]
         t0 = time.time()
@@ -282,17 +294,18 @@ def main():
                 arrays.update({f"{name}_{kind}_tok": t, f"{name}_{kind}_start": s, f"{name}_{kind}_len": l})
 
     out.mkdir(parents=True, exist_ok=True)
-    tmp = work / "lm_data.npz"
+    tmp = out / "lm_data.tmp.npz"
     np.savez(tmp, **arrays)
-    shutil.copy(tmp, out / "lm_data.npz")
+    os.replace(tmp, out / "lm_data.npz")
     json.dump(vocab, open(out / "vocab.json", "w"))
-    corpus.drop(columns=["ntok"]).to_parquet(out / "corpus.parquet", index=False)
+    corpus.drop(columns=["ntok"], errors="ignore").to_parquet(out / "corpus.parquet", index=False)
     meta = {
         "coconut_file": name, "n_train_mols": len(tr), "n_val_mols": len(va), "n_np_val": len(np_val),
         "n_train_seqs": int(len(arrays["train_len"])), "n_train_tokens": int(len(arrays["train_tok"])),
         "vocab_size": len(vocab), "sources": tr["source"].value_counts().to_dict(),
         "excluded_rule": "enveda-np-examples molecules + md5(inchikey14) hash < 0.02 (also removed from COCONUT)",
         "lm_val_rule": f"hash in [{LM_VAL_LO}, {LM_VAL_HI})", "n_variants": a.n_variants,
+        "n_variants_ext": a.n_variants_ext if a.external else None,
     }
     json.dump(meta, open(out / "meta.json", "w"), indent=1)
     log(f"DONE -> {out} | {json.dumps(meta)} | total {time.time() - t00:.0f}s")
