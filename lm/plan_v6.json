@@ -1,0 +1,19 @@
+{
+  "description": "v6: add ChEMBL 37 + filtered PubChem (~4.5M external molecules, 4 random SMILES each) to the 695k core corpus (32 random SMILES each); compare 50M (150m) and 85M (180m) with ~65% core / ~35% external sampling mix",
+  "data_version": "lm_v3_ext",
+  "n_variants": 32,
+  "external": "results/external/external_v1.parquet",
+  "n_variants_ext": 4,
+  "runs": [
+    {"name": "s50_ext_mix35", "minutes": 150, "report_every_min": 10, "gen_n": 5000,
+     "hp": {"d_model": 640, "n_layers": 10, "n_heads": 10, "ff_mult": 4.0, "mlp": "swiglu", "pos": "rope", "dropout": 0.05,
+            "lr": 0.0007, "weight_decay": 0.1, "batch_size": 512, "warmup_steps": 1000, "augment_p": 0.8,
+            "w_coconut": 1.0, "w_train_other": 1.0, "w_train_e180": 0.3, "w_chembl": 0.12, "w_pubchem": 0.05}},
+    {"name": "s85_768x12_ext", "minutes": 180, "report_every_min": 10, "gen_n": 5000,
+     "hp": {"d_model": 768, "n_layers": 12, "n_heads": 12, "ff_mult": 4.0, "mlp": "swiglu", "pos": "rope", "dropout": 0.05,
+            "lr": 0.0006, "weight_decay": 0.1, "batch_size": 512, "micro_batch": 256, "warmup_steps": 1200, "augment_p": 0.8,
+            "w_coconut": 1.0, "w_train_other": 1.0, "w_train_e180": 0.3, "w_chembl": 0.035, "w_pubchem": 0.015,
+            "core_cooldown": 0.25}}
+  ]
+}
+

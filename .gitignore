@@ -1,5 +1,52 @@
+# Data, checkpoints, caches, and run outputs
 results/
+scratch/
+data/
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.safetensors
+*.onnx
+*.npz
+*.npy
+*.pkl
+*.pkl.gz
+*.parquet
+*.csv
+*.tsv
+*.mgf
+*.sdf
+*.tar
+*.tar.gz
+*.zip
+*.log
 *.png
-__pycache__/
-colabx
+*.jpg
+*.jpeg
+*.pdf
+
+# JSON outputs and trained booster dumps (keep small experiment plans in lm/)
 *.json
+!lm/plan_*.json
+
+# Python / Numba / Notebook / OS caches
+__pycache__/
+*.py[cod]
+*.nbc
+*.nbi
+.venv/
+.ipynb_checkpoints/
+.DS_Store
+.licenses/
+
+# Local credentials, tokens, and machine-specific wrappers (NEVER commit)
+colabx
+tj_kaggle*
+*kaggle*.json
+*_token*
+.env
+.env.*
+*credentials*
+*.pem
+*.key

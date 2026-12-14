@@ -1,0 +1,147 @@
+{
+  "name": "plan_s2s_ablation",
+  "runs": [
+    {
+      "name": "exp0_reduced_baseline",
+      "save_ckpt": true,
+      "download_ckpt": false,
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.20,
+        "epochs": 1,
+        "lr": 6e-5,
+        "lm_lr_mult": 0.05,
+        "warmup_ratio": 0.05,
+        "freeze_lm_ratio": 0.04,
+        "batch_size": 256,
+        "num_workers": 4,
+        "n_val_eval_molecules": 150,
+        "num_samples_eval": 48,
+        "gen_batch_size": 24,
+        "run_test_inference": false,
+        "push_kaggle_dataset": false,
+        "init_s2s_dataset": "johnnyhyland/casmi-2026-spec2smiles-model"
+      }
+    },
+    {
+      "name": "exp1_multi_temp_schedule",
+      "save_ckpt": false,
+      "download_ckpt": false,
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.20,
+        "epochs": 0,
+        "n_val_eval_molecules": 150,
+        "num_samples_eval": 48,
+        "gen_batch_size": 24,
+        "run_test_inference": false,
+        "push_kaggle_dataset": false,
+        "init_ckpt_path": "/content/results/plan_s2s_ablation/exp0_reduced_baseline/spec2smiles_model.pt",
+        "use_multi_temp_schedule": true
+      }
+    },
+    {
+      "name": "exp2_continuous_mass_prior",
+      "save_ckpt": false,
+      "download_ckpt": false,
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.20,
+        "epochs": 0,
+        "n_val_eval_molecules": 150,
+        "num_samples_eval": 48,
+        "gen_batch_size": 24,
+        "run_test_inference": false,
+        "push_kaggle_dataset": false,
+        "init_ckpt_path": "/content/results/plan_s2s_ablation/exp0_reduced_baseline/spec2smiles_model.pt",
+        "use_multi_temp_schedule": true,
+        "use_continuous_mass_prior": true,
+        "mass_sigma_da": 0.0035,
+        "mass_prior_weight": 0.25,
+        "best_prob_weight": 0.60
+      }
+    },
+    {
+      "name": "exp3_teacher_forced_rescoring",
+      "save_ckpt": false,
+      "download_ckpt": false,
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.20,
+        "epochs": 0,
+        "n_val_eval_molecules": 150,
+        "num_samples_eval": 48,
+        "gen_batch_size": 24,
+        "run_test_inference": false,
+        "push_kaggle_dataset": false,
+        "init_ckpt_path": "/content/results/plan_s2s_ablation/exp0_reduced_baseline/spec2smiles_model.pt",
+        "use_multi_temp_schedule": true,
+        "use_continuous_mass_prior": true,
+        "mass_sigma_da": 0.0035,
+        "mass_prior_weight": 0.25,
+        "best_prob_weight": 0.60,
+        "use_teacher_forced_rescoring": true,
+        "tf_rescore_top_k": 64,
+        "tf_prob_weight": 0.85,
+        "tf_mean_lp_weight": 0.25
+      }
+    },
+    {
+      "name": "exp4_consensus_decoding",
+      "save_ckpt": false,
+      "download_ckpt": false,
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.20,
+        "epochs": 0,
+        "n_val_eval_molecules": 150,
+        "num_samples_eval": 48,
+        "gen_batch_size": 24,
+        "run_test_inference": false,
+        "push_kaggle_dataset": false,
+        "init_ckpt_path": "/content/results/plan_s2s_ablation/exp0_reduced_baseline/spec2smiles_model.pt",
+        "use_multi_temp_schedule": true,
+        "use_continuous_mass_prior": true,
+        "mass_sigma_da": 0.0035,
+        "mass_prior_weight": 0.25,
+        "best_prob_weight": 0.60,
+        "use_teacher_forced_rescoring": true,
+        "tf_rescore_top_k": 64,
+        "tf_prob_weight": 0.65,
+        "tf_mean_lp_weight": 0.15,
+        "use_consensus_decoding": true,
+        "num_consensus_samples": 16
+      }
+    },
+    {
+      "name": "exp5_fragment_reranker",
+      "save_ckpt": false,
+      "download_ckpt": false,
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.20,
+        "epochs": 0,
+        "n_val_eval_molecules": 150,
+        "num_samples_eval": 48,
+        "gen_batch_size": 24,
+        "run_test_inference": false,
+        "push_kaggle_dataset": false,
+        "init_ckpt_path": "/content/results/plan_s2s_ablation/exp0_reduced_baseline/spec2smiles_model.pt",
+        "use_multi_temp_schedule": true,
+        "use_continuous_mass_prior": true,
+        "mass_sigma_da": 0.0035,
+        "mass_prior_weight": 0.25,
+        "best_prob_weight": 0.60,
+        "use_teacher_forced_rescoring": true,
+        "tf_rescore_top_k": 64,
+        "tf_prob_weight": 0.65,
+        "tf_mean_lp_weight": 0.15,
+        "use_consensus_decoding": true,
+        "num_consensus_samples": 16,
+        "use_fragment_reranker": true,
+        "frag_rerank_weight": 0.15,
+        "frag_mz_tol_da": 0.012
+      }
+    }
+  ]
+}

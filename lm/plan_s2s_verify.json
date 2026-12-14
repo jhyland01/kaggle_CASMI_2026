@@ -1,0 +1,47 @@
+{
+  "name": "plan_s2s_verify",
+  "kernel_lm": "johnnyhyland/casmi-2026-smiles-lm",
+  "fallback_lm": "results/plan_v5/s50_aug80_do10/best.pt",
+  "runs": [
+    {
+      "name": "verify_v3_clean_1ep",
+      "download_ckpt": false,
+      "sanity_gate": {
+        "max_val_loss": 0.65,
+        "min_validity_pct": 85.0
+      },
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.15,
+        "epochs": 1,
+        "batch_size": 256,
+        "lr": 3.5e-4,
+        "lm_lr_mult": 0.05,
+        "gate_lr_mult": 1.0,
+        "warmup_ratio": 0.05,
+        "freeze_lm_ratio": 0.04,
+        "use_test_prec_window": false,
+        "prec_min_da": 80.0,
+        "prec_max_da": 1200.0,
+        "filter_to_test_adducts": false,
+        "max_target_tokens": 148,
+        "drop_feature_cols": [],
+        "robust_clip": 100.0,
+        "min_peak_rel_int": 0.002,
+        "min_keep_peaks": 8,
+        "use_pairwise_encoder": true,
+        "label_smoothing": 0.0,
+        "smiles_augment_p": 0.0,
+        "n_smiles_variants": 0,
+        "lib_weight": 0.0,
+        "n_val_eval_molecules": 100,
+        "num_samples_eval": 32,
+        "num_samples_infer": 32,
+        "gen_batch_size": 16,
+        "log_interval": 100,
+        "run_test_inference": true,
+        "push_kaggle_dataset": false
+      }
+    }
+  ]
+}

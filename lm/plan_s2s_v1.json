@@ -1,0 +1,28 @@
+{
+  "name": "plan_s2s_v1",
+  "kernel_lm": "johnnyhyland/casmi-2026-smiles-lm",
+  "fallback_lm": "results/plan_v5/s50_aug80_do10/best.pt",
+  "runs": [
+    {
+      "name": "smoke_1ep_10pct",
+      "hp": {
+        "TESTING": true,
+        "testing_data_fraction": 0.10,
+        "epochs": 1,
+        "batch_size": 256,
+        "lr": 0.0005,
+        "lm_lr_mult": 0.3,
+        "smiles_augment_p": 0.5,
+        "n_smiles_variants": 8,
+        "n_val_eval_molecules": 50,
+        "num_samples_eval": 32,
+        "num_samples_infer": 32,
+        "gen_batch_size": 32,
+        "run_test_inference": true,
+        "push_kaggle_dataset": true,
+        "kaggle_dataset": "johnnyhyland/casmi-2026-spec2smiles-model"
+      }
+    }
+  ]
+}
+

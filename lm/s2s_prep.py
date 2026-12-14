@@ -209,6 +209,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
     ap.add_argument("--kernel", default="johnnyhyland/casmi-2026-smiles-lm")
+    ap.add_argument("--skip-lm", action="store_true")
     a = ap.parse_args()
 
     root = Path(a.root)
@@ -221,7 +222,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
 
     # 1. Pull pretrained LM from Kaggle kernel output (if not already uploaded)
-    ensure_lm_ckpt(lm_dir, a.kernel)
+    if not a.skip_lm:
+        ensure_lm_ckpt(lm_dir, a.kernel)
 
     # 2. Download competition zip if needed
     done_flag = out / "PREP_DONE"

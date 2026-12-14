@@ -46,11 +46,11 @@ def cx(args, timeout=900, retries=3, input_text=None):
         try:
             p = subprocess.run([COLABX] + args, capture_output=True, text=True, timeout=timeout, input=input_text)
             out = p.stdout + p.stderr
-            transient = (
+            transient = p.returncode != 0 and (
                 "Connection was lost" in out or "Service Unavailable" in out
-                or "502" in out or "503" in out or "Internal Server Error" in out
+                or "502 Bad Gateway" in out or "503 Service" in out or "Internal Server Error" in out
             )
-            if p.returncode == 0 and not transient:
+            if p.returncode == 0 and "Connection was lost" not in out:
                 return 0, out
             if not transient:
                 return p.returncode, out
@@ -78,7 +78,7 @@ def session_alive():
 
 
 def create_session():
-    for gpu in ("H100", "A100"):
+    for gpu in ("H100", "A100", "L4"):
         log(f"creating session with {gpu} ...")
         rc, out = cx(["new", "--gpu", gpu, "-s", SESSION], timeout=600, retries=1)
         if rc == 0 and "READY" in out:
@@ -99,6 +99,7 @@ def alive(pidfile, needle):
         return False
 st = {
     "runner_alive": alive(R + "/s2s_runner.pid", "s2s_train.py"),
+    "has_runner_log": os.path.exists(R + "/runner.log"),
     "data_ready": os.path.exists("%(data)s/PREP_DONE"),
     "prep_alive": alive("/content/ws/s2s_prep.pid", "s2s_prep.py"),
     "lm_size": os.path.getsize("%(lm)s") if os.path.exists("%(lm)s") else 0,
@@ -110,7 +111,7 @@ if os.path.isdir(R):
         d = os.path.join(R, n)
         if os.path.isdir(d):
             st["runs"][n] = {
-                f: [os.path.getsize(os.path.join(d, f)), os.path.getmtime(os.path.join(d, f))]
+                f: [int(os.path.getsize(os.path.join(d, f))), int(os.path.getmtime(os.path.join(d, f)))]
                 for f in os.listdir(d)
             }
 print("STATUS_JSON:" + json.dumps(st))
@@ -118,7 +119,7 @@ print("STATUS_JSON:" + json.dumps(st))
 
 
 def remote_status(r_res: str):
-    out = rexec(STATUS_CODE % {"res": r_res, "data": R_DATA, "lm": R_LM}, timeout=300)
+    out = rexec(STATUS_CODE % {"res": r_res, "data": R_DATA, "lm": R_LM}, timeout=45)
     if not out:
         return None
     for line in out.splitlines():
@@ -170,7 +171,7 @@ def download_small(remote, local):
     local = Path(local)
     local.parent.mkdir(parents=True, exist_ok=True)
     tmp = local.with_suffix(local.suffix + ".dl")
-    rc, out = cx(["download", "-s", SESSION, remote, str(tmp)], timeout=600, retries=2)
+    rc, out = cx(["download", "-s", SESSION, remote, str(tmp)], timeout=60, retries=1)
     if rc == 0 and tmp.exists():
         os.replace(tmp, local)
         return True
@@ -262,18 +263,39 @@ def start_runner(plan_name: str, r_res: str):
     log("runner:", (out or "FAILED").strip())
 
 
-def sync_results(local_root: Path, r_res: str, st: dict, dl_ckpt_map: dict):
-    download_small(f"{r_res}/runner.log", local_root / "runner.log")
+def sync_results(local_root: Path, r_res: str, st: dict, dl_ckpt_map: dict, dl_fp16_map: dict):
+    if st.get("has_runner_log", True):
+        download_small(f"{r_res}/runner.log", local_root / "runner.log")
     for name, files in st.get("runs", {}).items():
         ld = local_root / name
-        for fn in ("progress.json", "metrics.json", "submission.csv", "DONE"):
-            if fn in files and (fn != "DONE" or not (ld / "DONE").exists()):
+        run_done_remote = "DONE" in files
+        for fn in ("progress.json", "metrics.json", "submission.csv"):
+            if fn in files and (not (ld / "DONE").exists() or not (ld / fn).exists()):
                 download_small(f"{r_res}/{name}/{fn}", ld / fn)
-        if dl_ckpt_map.get(name, True) and "spec2smiles_model.pt" in files and (ld / "DONE").exists():
-            rsize = files["spec2smiles_model.pt"][0]
-            lp = ld / "spec2smiles_model.pt"
-            if not lp.exists() or lp.stat().st_size != rsize:
-                download_large(f"{r_res}/{name}/spec2smiles_model.pt", lp, rsize)
+        if run_done_remote:
+            for bfn in ("val_bundle_val_seen.pkl", "val_bundle_val_novel.pkl", "val_bundle_val_np.pkl"):
+                if bfn in files:
+                    rsize_b = files[bfn][0]
+                    lp_b = ld / bfn
+                    if not lp_b.exists() or lp_b.stat().st_size != rsize_b:
+                        download_small(f"{r_res}/{name}/{bfn}", lp_b)
+            if "substructure_fpnet.pt" in files:
+                rsize_fp = files["substructure_fpnet.pt"][0]
+                lp_fp = ld / "substructure_fpnet.pt"
+                if not lp_fp.exists() or lp_fp.stat().st_size != rsize_fp:
+                    download_large(f"{r_res}/{name}/substructure_fpnet.pt", lp_fp, rsize_fp)
+            if dl_fp16_map.get(name, False) and "spec2smiles_fp16.pt" in files:
+                rsize16 = files["spec2smiles_fp16.pt"][0]
+                lp16 = ld / "spec2smiles_fp16.pt"
+                if not lp16.exists() or lp16.stat().st_size != rsize16:
+                    download_large(f"{r_res}/{name}/spec2smiles_fp16.pt", lp16, rsize16)
+            if dl_ckpt_map.get(name, False) and "spec2smiles_model.pt" in files:
+                rsize = files["spec2smiles_model.pt"][0]
+                lp = ld / "spec2smiles_model.pt"
+                if not lp.exists() or lp.stat().st_size != rsize:
+                    download_large(f"{r_res}/{name}/spec2smiles_model.pt", lp, rsize)
+            if not (ld / "DONE").exists():
+                download_small(f"{r_res}/{name}/DONE", ld / "DONE")
 
 
 def main():
@@ -281,6 +303,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plan", required=True)
     ap.add_argument("--interval", type=int, default=45)
+    ap.add_argument("--max-minutes", type=float, default=60.0, help="Hard wall-clock watchdog to prevent idle Colab spend")
     ap.add_argument("--keep-session", action="store_true", help="Do not stop Colab session after completion")
     a = ap.parse_args()
 
@@ -288,22 +311,33 @@ def main():
     plan = json.load(open(plan_path))
     run_names = [r["name"] for r in plan["runs"]]
     dl_ckpt_map = {r["name"]: bool(r.get("download_ckpt", False)) for r in plan["runs"]}
+    dl_fp16_map = {r["name"]: bool(r.get("download_fp16_ckpt", False)) for r in plan["runs"]}
     r_res = f"{R_RES}/{plan['name']}"
     local_root = HERE.parent / "results" / plan["name"]
     local_root.mkdir(parents=True, exist_ok=True)
     LOG = local_root / "orchestrate.log"
-    log(f"=== s2s orchestrating {plan['name']}: {run_names} -> {local_root} ===")
+    log(f"=== s2s orchestrating {plan['name']}: {run_names} -> {local_root} (max_minutes={a.max_minutes}) ===")
+    t_start = time.time()
+    consec_status_fails = 0
 
     def all_synced():
         for n in run_names:
             if not (local_root / n / "DONE").exists():
                 return False
-            if dl_ckpt_map.get(n, True) and not (local_root / n / "spec2smiles_model.pt").exists():
+            if dl_fp16_map.get(n, False) and not (local_root / n / "spec2smiles_fp16.pt").exists():
+                return False
+            if dl_ckpt_map.get(n, False) and not (local_root / n / "spec2smiles_model.pt").exists():
                 return False
         return True
 
     while True:
         try:
+            elapsed_min = (time.time() - t_start) / 60.0
+            if elapsed_min > a.max_minutes:
+                log(f"WATCHDOG: exceeded max_minutes={a.max_minutes:.1f}m (elapsed={elapsed_min:.1f}m); forcibly stopping Colab session to protect compute budget!")
+                cx(["stop", "-s", SESSION], timeout=120, retries=2)
+                break
+
             if all_synced():
                 if a.keep_session:
                     log("all runs finished and synced locally (--keep-session set; leaving Colab VM warm)")
@@ -321,9 +355,15 @@ def main():
 
             st = remote_status(r_res)
             if st is None:
-                log("could not query remote status")
+                consec_status_fails += 1
+                log(f"could not query remote status (consec={consec_status_fails}/5)")
+                if consec_status_fails >= 5:
+                    log("WATCHDOG: 5 consecutive remote_status failures; stopping Colab session and exiting to prevent idle GPU spend!")
+                    cx(["stop", "-s", SESSION], timeout=120, retries=2)
+                    break
                 time.sleep(a.interval)
                 continue
+            consec_status_fails = 0
 
             if not st["data_ready"]:
                 if not st["prep_alive"]:
@@ -340,18 +380,20 @@ def main():
                 time.sleep(a.interval)
                 continue
 
-            sync_results(local_root, r_res, st, dl_ckpt_map)
+            sync_results(local_root, r_res, st, dl_ckpt_map, dl_fp16_map)
             plan_runs_done = st["all_done"] and all(
                 n in st.get("runs", {}) and "DONE" in st["runs"][n] for n in run_names
             )
             if plan_runs_done:
-                sync_results(local_root, r_res, st, dl_ckpt_map)
+                sync_results(local_root, r_res, st, dl_ckpt_map, dl_fp16_map)
                 continue
 
             active_matches_plan = st["runner_alive"] and any(n in st.get("runs", {}) for n in run_names)
             if not active_matches_plan:
                 if (local_root / "runner.log").exists() and "Traceback" in (local_root / "runner.log").read_text() and any(n in st.get("runs", {}) for n in run_names):
-                    log("ERROR: s2s_train.py crashed with Traceback! Check runner.log.")
+                    log("ERROR: s2s_train.py crashed with Traceback! Stopping Colab session immediately to prevent idle GPU spend.")
+                    if not a.keep_session:
+                        cx(["stop", "-s", SESSION], timeout=120, retries=2)
                     break
                 log("runner not alive (or running superseded run) -> starting s2s_train.py")
                 if (local_root / "runner.log").exists():
