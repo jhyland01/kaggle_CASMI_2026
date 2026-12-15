@@ -75,6 +75,27 @@ For novel molecules absent from PubChem and COCONUT, retrieval alone scores zero
 
 ---
 
+## Post-Mortem: What Separated Silver from the Top Solutions
+
+Reviewing the top public writeups—[1st Place (0.509 Private)](https://www.kaggle.com/competitions/enveda-CASMI26-molecule-id-mass-spectra/writeups/1st-place-principled-engineering-is-all-you-need), [2nd Place (0.486 Private)](https://www.kaggle.com/competitions/enveda-CASMI26-molecule-id-mass-spectra/writeups/2nd-place-an-end-to-end-spectrum-to-smiles-model), and [6th Place (0.455 Private; 0.483 unselected)](https://www.kaggle.com/competitions/enveda-CASMI26-molecule-id-mass-spectra/writeups/25-guesses-two-final-picks-6th-place)—reveals a striking pattern. We actually discovered many of the same winning ingredients independently (forward fragmentation physics, randomized SMILES training, FP32 master weights with low-precision autocast, analog-conditioned generation, embedding disagreement gating, and PMI-debiased scoring). The ~`0.10–0.12` gap between our Silver Medal (`0.383`) and the top podium (`0.486–0.509`) came down to four structural choices:
+
+1. **Building on the public retrieval stack instead of staying fully end-to-end.**
+   Nearly the entire public leaderboard (over 97% of `≥ 0.50` public teams, including public `#1`) crashed to `≤ 0.40` on the Private Leaderboard because shared public stacks leaned heavily on opaque database popularity priors, rank-1 locks, and thresholds tuned to the ~125-molecule public split. Both 2nd place (`0.569 → 0.427` with public stack vs. `0.551 → 0.486` without it) and 6th place (`0.513 → 0.359` with public stack vs. `0.467 → 0.483` without it) proved that bolting strong models onto the public stack hurt Private LB by `0.06–0.12`. 1st place sat at `#2,452` on Public LB (`0.529`) with zero public-notebook heuristics and jumped to `1st` (`0.509`, only a `-0.020` drop).
+2. **Scaling *de novo* training with physics-simulated spectra.**
+   While our *de novo* transformers trained on ~358k real spectra (~155k molecules), 2nd place used a fine-tuned forward simulator (GLACIER with fragment trees and realistic timsTOF acquisition plans) to synthesize **over 29 million spectra across 6 million natural-product-like molecules**—and 6th place likewise trained heavily on synthetic predicted spectra. Using our own upgraded forward physics models to generate millions of synthetic training pairs would have scaled chemical coverage by ~40×.
+3. **Making *de novo* a first-class partner rather than a guarded bolt-on.**
+   Because we were defending our `0.537` Public LB score, we sampled sparingly (~24 candidates per backbone), locked Rank 1 on most runs, and demanded strict multi-judge vetoes. By contrast, 1st place sampled **512 unguided SMILES per query** and blended them smoothly via a learned absence gate; 2nd place decoded **formula-first across the top 3 formulas** (160–256 samples) and scored *de novo* and database candidates inside **one unified equation** where novel structures could win Rank 1 directly; and 6th place paired an analog-conditioned writer (beam 40 across top 3 formulas) with **peak-contrastive inverse judges** (`log p(SMILES | peaks) − log p(SMILES | formula)`).
+4. **Trusting noisy Public LB feedback over zero-leakage CV.**
+   Several of our cleanest CV breakthroughs—including PMI-debiased inverse scoring (`log p(m|s) − log p(m)`), which both 1st and 6th place used to win Gold—dipped by `0.003–0.011` on the ~125-molecule Public LB and were reverted. The single submission where we tolerated a `-0.004` public dip to unleash *de novo* became our highest Private LB score (`0.383`).
+
+**Takeaways for future competitions:**
+- Own the full pipeline from scratch rather than anchoring to a heavily forked public baseline—especially when the public split is small or distribution-shifted.
+- Invest compute early in **synthetic data generation** using strong forward/physics models before fine-tuning architectures on limited real data.
+- Keep *de novo* / generative models and retrieval candidates in a **single unified scoring pool** without brittle rank-1 locks or popularity overrides.
+- Trust strict zero-leakage CV when Public LB sample size makes `±0.005` swings pure noise, and always use your two final picks for genuinely distinct strategies (something we got right here, and which secured our Silver Medal).
+
+---
+
 ## Repository Structure
 
 This repository contains **source code and vector diagrams only**—no competition datasets, external libraries, model weights, or credentials are stored here.
