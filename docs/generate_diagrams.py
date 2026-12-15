@@ -4,6 +4,7 @@
 Pure Python standard library (zero external dependencies). Outputs:
   - docs/diagrams/pipeline_overview.svg
   - docs/diagrams/denovo_architecture.svg
+  - docs/diagrams/embedding_confidence_gate.svg
 
 Run:
   python3 docs/generate_diagrams.py
@@ -26,6 +27,7 @@ PALETTE = {
     "ffn":       ("#E8EAFC", "#4F46E5", "#0F172A"),  # Soft indigo
     "latent":    ("#F1E8FF", "#7C3AED", "#2E1065"),  # Soft lavender (key innovation)
     "chem":      ("#FFEDD5", "#EA580C", "#431407"),  # Soft peach/orange
+    "green":     ("#DCFCE7", "#16A34A", "#14532D"),  # Soft mint (DB confident)
     "slate":     ("#EEF2F6", "#475569", "#0F172A"),  # Neutral slate
     "container": ("#F8FAFC", "#CBD5E1", "#475569"),  # Outer block container
     "white":     ("#FFFFFF", "#CBD5E1", "#0F172A"),
@@ -185,8 +187,20 @@ class SVGCanvas:
         )
         self.text(cx, cy, label, size=10.5, weight=600, color=color)
 
-    def render(self) -> str:
-        defs = """  <defs>
+    def render(self, extra_markers: bool = False) -> str:
+        more = ""
+        if extra_markers:
+            more = """
+    <marker id="arrowOrange" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#EA580C"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#3B82F6"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#16A34A"/>
+    </marker>"""
+        defs = f"""  <defs>
     <filter id="softShadow" x="-8%" y="-8%" width="116%" height="122%">
       <feDropShadow dx="0" dy="1.5" stdDeviation="2.0" flood-color="#0F172A" flood-opacity="0.06"/>
     </filter>
@@ -198,7 +212,7 @@ class SVGCanvas:
     </marker>
     <marker id="arrowTeal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0D9488"/>
-    </marker>
+    </marker>{more}
   </defs>"""
         bg = (
             f'  <rect x="1" y="1" width="{self.width - 2}" height="{self.height - 2}" '
@@ -488,6 +502,154 @@ def build_denovo_architecture() -> str:
     return c.render()
 
 
+def build_embedding_confidence_gate() -> str:
+    """Confidence transfer via embedding-space spread in Morgan + MACCS fingerprint space."""
+    W, H = 1120, 564
+    c = SVGCanvas(W, H)
+
+    # Header
+    c.text(32, 34, "Confidence Transfer via Embedding-Space Spread", size=17.5, weight=700, color="#0F172A", anchor="start")
+    c.text(
+        32, 56,
+        "Morgan + MACCS Fingerprint Geometry  ·  Geometric Medians  ·  Retrieval-to-Generative Handoff",
+        size=11.5, weight=500, color="#64748B", anchor="start",
+    )
+
+    def _draw_scatter_panel(
+        x_card: float,
+        cx: float,
+        cy: float,
+        radius: float,
+        circle_fill: str,
+        accent: str,
+        spectral_pt: tuple[float, float],
+        physics_pts: list[tuple[float, float]],
+        pill_text: str,
+        pill_fg: str,
+        pill_bg: str,
+        pill_stroke: str,
+    ) -> None:
+        c.add(
+            f'<rect x="{x_card:.1f}" y="122.0" width="264.0" height="232.0" '
+            f'rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.3"/>'
+        )
+        # Subtle coordinate grid
+        gx1, gx2 = x_card + 87.1, x_card + 176.9
+        c.add(f'<line x1="{gx1:.1f}" y1="148.0" x2="{gx1:.1f}" y2="324.0" stroke="#F1F5F9" stroke-width="1.0"/>')
+        c.add(f'<line x1="{x_card + 12:.1f}" y1="198.6" x2="{x_card + 252:.1f}" y2="198.6" stroke="#F1F5F9" stroke-width="1.0"/>')
+        c.add(f'<line x1="{gx2:.1f}" y1="148.0" x2="{gx2:.1f}" y2="324.0" stroke="#F1F5F9" stroke-width="1.0"/>')
+        c.add(f'<line x1="{x_card + 12:.1f}" y1="277.4" x2="{x_card + 252:.1f}" y2="277.4" stroke="#F1F5F9" stroke-width="1.0"/>')
+        c.text(x_card + 12, 136, "Chemical Fingerprint Space", size=9.8, weight=600, color="#64748B", anchor="start")
+
+        # Spread envelope circle
+        c.add(
+            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{radius:.1f}" '
+            f'fill="{circle_fill}" fill-opacity="0.45" stroke="{accent}" stroke-width="1.3" stroke-dasharray="4,3"/>'
+        )
+        # Spokes from picks to geometric median
+        for px, py in [spectral_pt] + physics_pts:
+            c.add(
+                f'<line x1="{px:.1f}" y1="{py:.1f}" x2="{cx:.1f}" y2="{cy:.1f}" '
+                f'stroke="{accent}" stroke-opacity="0.55" stroke-width="1.1" stroke-dasharray="3,2.5"/>'
+            )
+        # Forward-physics picks (teal dots) & spectral embedding pick (blue dot)
+        for px, py in physics_pts:
+            c.add(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5.5" fill="#D9F5EE" stroke="#0D9488" stroke-width="1.7"/>')
+        c.add(f'<circle cx="{spectral_pt[0]:.1f}" cy="{spectral_pt[1]:.1f}" r="6.0" fill="#E8F1FD" stroke="#2563EB" stroke-width="1.8"/>')
+        # Geometric median diamond
+        d = 7.5
+        c.add(
+            f'<polygon points="{cx:.1f},{cy - d:.1f} {cx + d:.1f},{cy:.1f} {cx:.1f},{cy + d:.1f} {cx - d:.1f},{cy:.1f}" '
+            f'fill="#0F766E" stroke="#FFFFFF" stroke-width="1.5"/>'
+        )
+        c.pill_label(cx, 338, pill_text, color=pill_fg, bg=pill_bg, stroke=pill_stroke)
+
+    # --- Regime A: Low Spread (Left Panel) ---
+    c.container(
+        32, 86, 516, 286,
+        title="Regime A — Models Agree in Embedding Space",
+        badge="Low Spread",
+        fill="#F8FAFC",
+        stroke="#16A34A",
+        title_color="#15803D",
+    )
+    _draw_scatter_panel(
+        x_card=50, cx=182, cy=232, radius=38,
+        circle_fill="#DCFCE7", accent="#16A34A",
+        spectral_pt=(165, 222),
+        physics_pts=[(198, 220), (173, 248), (197, 246), (184, 211)],
+        pill_text="Tight Cluster · Small Cosine Dist",
+        pill_fg="#15803D", pill_bg="#F0FDF4", pill_stroke="#BBF7D0",
+    )
+    c.path(
+        "M 314.0 232.0 L 325.0 232.0 Q 331.0 232.0 331.0 226.0 L 331.0 168.0 Q 331.0 162.0 337.0 162.0 L 345.0 162.0",
+        color="#16A34A", marker="arrowGreen",
+    )
+    c.box(348, 138, 180, 48, "Tight Consensus", style="green", sublabel="Shared chemical scaffold", font_size=12)
+    c.arrow(438, 186, 438, 210, color="#16A34A", marker="arrowGreen")
+    c.box(348, 214, 180, 48, "DB Confident", style="slate", sublabel="Low failure probability", font_size=12)
+    c.arrow(438, 262, 438, 286, color="#334155", marker="arrow")
+    c.box(348, 290, 180, 48, "Protect DB Top-25", style="io", sublabel="Keep database ranking", font_size=12)
+
+    # --- Regime B: High Spread (Right Panel) ---
+    c.container(
+        572, 86, 516, 286,
+        title="Regime B — Models Scatter Across Space",
+        badge="High Spread",
+        fill="#FAF5FF",
+        stroke="#7C3AED",
+        title_color="#6D28D9",
+    )
+    _draw_scatter_panel(
+        x_card=590, cx=722, cy=232, radius=76,
+        circle_fill="#F1E8FF", accent="#7C3AED",
+        spectral_pt=(664, 188),
+        physics_pts=[(778, 186), (668, 274), (776, 272), (732, 166)],
+        pill_text="Wide Scatter · Large Cosine Dist",
+        pill_fg="#6D28D9", pill_bg="#F5F3FF", pill_stroke="#DDD6FE",
+    )
+    c.path(
+        "M 854.0 232.0 L 865.0 232.0 Q 871.0 232.0 871.0 226.0 L 871.0 168.0 Q 871.0 162.0 877.0 162.0 L 885.0 162.0",
+        color="#7C3AED", marker="arrowPurple",
+    )
+    c.box(888, 138, 180, 48, "Scaffold Collapse", style="chem", sublabel="Likely missing or novel", font_size=12)
+    c.arrow(978, 186, 978, 210, color="#7C3AED", marker="arrowPurple")
+    c.box(888, 214, 180, 48, "Generative Engine", style="latent", sublabel="5-backbone SMILES", font_size=12)
+    c.arrow(978, 262, 978, 286, color="#0D9488", marker="arrowTeal")
+    c.box(888, 290, 180, 48, "Multi-Judge Slot", style="attn", sublabel="Rank scales with spread", font_size=12)
+
+    # --- Bottom Continuum Confidence Gate ---
+    c.container(
+        32, 396, 1056, 104,
+        title="Calibrated Continuum Confidence Gate",
+        badge="5-Family Ensemble · OOF AUROC 0.87",
+        fill="#F8FAFC",
+        stroke="#CBD5E1",
+        title_color="#334155",
+    )
+    c.box(52, 434, 304, 48, "Low Disagreement", style="green", sublabel="Protect database Top-25 directly", font_size=12)
+    c.arrow(356, 458, 396, 458, color="#64748B", marker="arrow")
+    c.box(400, 434, 314, 48, "Medium Disagreement", style="chem", sublabel="Activate Outsider Rescue & cross-formula", font_size=12)
+    c.arrow(714, 458, 754, 458, color="#7C3AED", marker="arrowPurple")
+    c.box(758, 434, 310, 48, "High Disagreement (Top Percentile)", style="latent", sublabel="Inject verified purely generative SMILES", font_size=12)
+
+    # Legend
+    c.add('<circle cx="42.0" cy="532.0" r="5.5" fill="#E8F1FD" stroke="#2563EB" stroke-width="1.7"/>')
+    c.text(54, 532, "Spectral Embedding Pick", size=10.5, weight=500, color="#64748B", anchor="start")
+    c.add('<circle cx="234.0" cy="532.0" r="5.5" fill="#D9F5EE" stroke="#0D9488" stroke-width="1.7"/>')
+    c.text(246, 532, "Forward-Physics Picks", size=10.5, weight=500, color="#64748B", anchor="start")
+    c.add('<polygon points="414.0,525.5 420.5,532.0 414.0,538.5 407.5,532.0" fill="#0F766E" stroke="#FFFFFF" stroke-width="1.2"/>')
+    c.text(426, 532, "Geometric Median", size=10.5, weight=500, color="#64748B", anchor="start")
+    c.add('<rect x="572.0" y="526.0" width="12" height="12" rx="3" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>')
+    c.text(590, 532, "DB Confident", size=10.5, weight=500, color="#64748B", anchor="start")
+    c.add('<rect x="714.0" y="526.0" width="12" height="12" rx="3" fill="#FFEDD5" stroke="#EA580C" stroke-width="1.3"/>')
+    c.text(732, 532, "Rescue / Collapse", size=10.5, weight=500, color="#64748B", anchor="start")
+    c.add('<rect x="878.0" y="526.0" width="12" height="12" rx="3" fill="#F1E8FF" stroke="#7C3AED" stroke-width="1.3"/>')
+    c.text(896, 532, "Purely Generative", size=10.5, weight=500, color="#64748B", anchor="start")
+
+    return c.render(extra_markers=True)
+
+
 def main() -> None:
     out_dir = pathlib.Path(__file__).resolve().parent / "diagrams"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -499,6 +661,10 @@ def main() -> None:
     p2 = out_dir / "denovo_architecture.svg"
     p2.write_text(build_denovo_architecture(), encoding="utf-8")
     print(f"Wrote {p2}")
+
+    p3 = out_dir / "embedding_confidence_gate.svg"
+    p3.write_text(build_embedding_confidence_gate(), encoding="utf-8")
+    print(f"Wrote {p3}")
 
 
 if __name__ == "__main__":

@@ -44,6 +44,12 @@ Our work developed along two complementary tracks that ultimately merged into on
 - **Cross-Formula Fix & Outsider Rescue** corrects wrong molecular-formula top picks and recovers candidates from overflow and analog pools when the primary shortlist collapses.
 - **Embedding-Space Disagreement Gate** embeds each model's top picks into a shared chemical fingerprint space and measures the distance between their geometric medians. Tight agreement protects database rankings; high disagreement smoothly opens slots for verified rescues and *de novo* structures.
 
+### Confidence Transfer via Embedding-Space Spread
+
+Rather than relying on raw scalar confidence scores, the continuum disagreement gate projects each retrieval and forward-physics model's top candidates into a shared L2-normalised chemical fingerprint space (**1024-bit Morgan radius-2 + 167-bit MACCS keys**) and measures their spread around geometric medians. Tight scaffold agreement keeps database rankings intact, whereas wide scatter flags likely missing or novel compounds and hands control to the 5-backbone purely generative engine and multi-judge verification court:
+
+![Confidence Transfer via Embedding-Space Spread](docs/diagrams/embedding_confidence_gate.svg)
+
 ---
 
 ## Inside the *De Novo* Architecture
